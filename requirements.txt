@@ -1,0 +1,31 @@
+langgraph
+langchain
+langchain-openai
+langchain-ollama
+langchain-core
+fastapi
+uvicorn
+pydantic
+pydantic-settings
+python-dotenv
+
+# Checkpointer backends
+langgraph-checkpoint-sqlite
+# langgraph-checkpoint-redis  # optional: swap with redis
+
+# Email
+# google-api-python-client  # gmail api
+google-auth-oauthlib
+aiosmtplib               # async smtp
+
+# Observability
+structlog
+
+# Dev / Testing
+pytest 
+pytest-asyncio 
+httpx
+pymongo
+motor
+langgraph-checkpoint-mongodb
+BeautifulSoup4

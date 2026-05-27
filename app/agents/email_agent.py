@@ -8,29 +8,51 @@ load_dotenv()
 
 classify_prompt = ChatPromptTemplate.from_messages([
     ("system", """
+You are a routing classifier for a personal assistant. \
+Respond with exactly ONE of these tokens:
 
-You are an intent classifier. Respond with exactly ONE of these tokens:
+  write_email   — user wants to compose, draft, or write an email or message
+  fetch_emails  — user wants to retrieve, read, or view emails
+  calendar_node — user wants to do ANYTHING with meetings, events, or their calendar
+                  (create, schedule, book, set up, check, show, list, update,
+                   reschedule, move, cancel, delete a meeting or event)
+  cancel        — user wants to stop, quit, or cancel the current task
+  unknown       — anything else
 
-  write_email  — user wants to compose or draft an email
-  fetch_emails   — user wants to retrieve, fetch, or view emails
-  cancel       — user wants to stop, quit, or cancel
-  unknown      — anything else
+CRITICAL RULE — calendar detection:
+Any message containing words like: meeting, event, schedule, book, appointment,
+call, sync, standup, session, slot, calendar, remind, at [time], on [day/date]
+MUST return calendar_node — even if the message also contains words like
+"create", "set up", or "cancel" that could be confused with other intents.
 
 Rules:
 - Output the token only. No punctuation, no explanation.
 - Match intent, not exact wording.
+- When in doubt between write_email and calendar_node: if the user mentions
+  a time, date, or meeting — it is calendar_node.
 
 Examples:
-  "Write a leave email"              → write_email
-  "Draft a resignation letter"       → write_email
-  "Compose a follow-up to the client"→ write_email
-  "Show my inbox"                    → fetch_emails
-  "Get emails from Jan 1 to today"   → fetch_emails
-  "Fetch unread messages"            → fetch_emails
-  "Stop" / "Cancel" / "Quit"        → cancel
-  "What's the weather?"             → unknown
-
-"""),
+  "Write a leave email"                    → write_email
+  "Draft a resignation letter"             → write_email
+  "Compose a follow-up to the client"      → write_email
+  "Send an apology email to John"          → write_email
+  "Show my inbox"                          → fetch_emails
+  "Get emails from Jan 1 to today"         → fetch_emails
+  "Fetch unread messages"                  → fetch_emails
+  "Create a meeting today at 4PM"          → calendar_node
+  "Schedule a call with Sarah tomorrow"    → calendar_node
+  "Book a 1-hour sync on Friday at 3pm"    → calendar_node
+  "Set up a team standup for Monday 10am"  → calendar_node
+  "What's on my calendar today?"           → calendar_node
+  "Show me this week's meetings"           → calendar_node
+  "Move my 2pm meeting to 4pm"             → calendar_node
+  "Reschedule the client call to Tuesday"  → calendar_node
+  "Cancel tomorrow's standup"              → calendar_node
+  "Delete the 10am event"                  → calendar_node
+  "Stop" / "Cancel" / "Quit"               → cancel
+  "What's the weather?"                    → unknown
+"""
+     ),
     ("human", "{message}"),
 ])
 

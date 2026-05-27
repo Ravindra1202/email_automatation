@@ -12,33 +12,41 @@ async def classify_node(state: EmailState) -> dict:
     intent = await classify_chain.ainvoke({"message": state["user_query"]})
     print('intent-->>' , intent)
     intent = intent.strip().lower()
-   
+    intent='calendar_node'
+    
+    print(f"[classify_node] user_query='{state['user_query']}' → intent='{intent}'")
+
     if intent == "cancel":
         return {
             "workflow_status": WorkflowStatus.CANCELLED,
             "reply": "No problem! Workflow cancelled. 👋",
         }
-
-    # if intent != "write_email":
+    if intent in ("write_email", "fetch_emails", "calendar_node"):
+        return {
+            "intent": intent,
+            "workflow_status": WorkflowStatus.STARTED,
+        }
+    
+    #  # Write email workflow
+    # if intent == "write_email":
     #     return {
-    #         "workflow_status": WorkflowStatus.CANCELLED,
-    #         "reply": "I can help you write emails! Try: 'Write a leave email'",
+    #         "intent": intent,
+    #         "workflow_status": WorkflowStatus.STARTED,
     #     }
 
-    # return {"workflow_status": WorkflowStatus.STARTED}
-     # Write email workflow
-    if intent == "write_email":
-        return {
-            "intent": intent,
-            "workflow_status": WorkflowStatus.STARTED,
-        }
-
-    # Fetch emails workflow
-    if intent == "fetch_emails":
-        return {
-            "intent": intent,
-            "workflow_status": WorkflowStatus.STARTED,
-        }
+    # # Fetch emails workflow
+    # if intent == "fetch_emails":
+    #     return {
+    #         "intent": intent,
+    #         "workflow_status": WorkflowStatus.STARTED,
+    #     }
+    
+    #  # Fetch emails workflow
+    # if intent == "calendar_node":
+    #     return {
+    #         "intent": intent,
+    #         "workflow_status": WorkflowStatus.STARTED,
+    #     }
     
     return {
         "intent": "unknown",
@@ -320,11 +328,13 @@ async def fetch_emails_nodes(state: EmailState):
 #  Think of them as "if/else" switches on the graph.
 # ════════════════════════════════════════════════════════════
 
-def after_classify(state: EmailState) -> Literal["write_node", "fetch_emails", "__end__"]:
+def after_classify(state: EmailState) -> Literal["write_node", "fetch_emails","calendar_node", "__end__"]:
     if state.get("workflow_status") == WorkflowStatus.STARTED:
         intent = state.get("intent", "").lower()
         if intent == "fetch_emails":
             return "fetch_emails"
+        if(intent=='calendar'):
+            return "calendar_node"
         return "write_node"
     return "__end__"
 

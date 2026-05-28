@@ -11,6 +11,8 @@ env/
 
 # Environment variables
 .env
+app/nodes/token.json
+app/nodes/client_secret.json
 
 # Logs
 *.log

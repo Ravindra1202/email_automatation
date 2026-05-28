@@ -14,7 +14,6 @@ async def classify_node(state: EmailState) -> dict:
     intent = intent.strip().lower()
     intent='calendar_node'
     
-    print(f"[classify_node] user_query='{state['user_query']}' → intent='{intent}'")
 
     if intent == "cancel":
         return {
@@ -26,27 +25,6 @@ async def classify_node(state: EmailState) -> dict:
             "intent": intent,
             "workflow_status": WorkflowStatus.STARTED,
         }
-    
-    #  # Write email workflow
-    # if intent == "write_email":
-    #     return {
-    #         "intent": intent,
-    #         "workflow_status": WorkflowStatus.STARTED,
-    #     }
-
-    # # Fetch emails workflow
-    # if intent == "fetch_emails":
-    #     return {
-    #         "intent": intent,
-    #         "workflow_status": WorkflowStatus.STARTED,
-    #     }
-    
-    #  # Fetch emails workflow
-    # if intent == "calendar_node":
-    #     return {
-    #         "intent": intent,
-    #         "workflow_status": WorkflowStatus.STARTED,
-    #     }
     
     return {
         "intent": "unknown",
@@ -329,13 +307,19 @@ async def fetch_emails_nodes(state: EmailState):
 # ════════════════════════════════════════════════════════════
 
 def after_classify(state: EmailState) -> Literal["write_node", "fetch_emails","calendar_node", "__end__"]:
-    if state.get("workflow_status") == WorkflowStatus.STARTED:
-        intent = state.get("intent", "").lower()
-        if intent == "fetch_emails":
-            return "fetch_emails"
-        if(intent=='calendar'):
-            return "calendar_node"
+    if state.get("workflow_status") != WorkflowStatus.STARTED:
+        return "__end__"
+ 
+    intent = state.get("intent", "").strip().lower()
+ 
+    if intent == "write_email":
         return "write_node"
+    if intent == "fetch_emails":
+        return "fetch_emails"
+    if intent == "calendar_node":
+        return "calendar_node"
+ 
+    # Unknown intent — classify_node already set CANCELLED + reply
     return "__end__"
 
 

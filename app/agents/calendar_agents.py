@@ -10,6 +10,7 @@ from typing import Optional, List
 from app.llm.llm_model import use_llm
 from dotenv import load_dotenv
 
+
 load_dotenv()
 
 
@@ -50,7 +51,7 @@ Examples:
   "Delete all events on Friday"             → delete_event
   "What's the weather?"                     → calendar_unknown
 """),
-    ("human", "{user_query}"),
+    ("human", "{message}"),
 ])
 
 classify_calendar_intent_chain = (
@@ -109,9 +110,9 @@ Example output:
   "notes": "Q3 roadmap discussion"
 }}
 
-User message: {user_query}
+User message: {message}
 """),
-    ("human", "{user_query}"),
+    ("human", "{message}"),
 ])
 
 extract_event_details_chain = (

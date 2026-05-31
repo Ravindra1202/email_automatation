@@ -17,18 +17,21 @@ class WorkflowStatus(str, Enum):
     REJECTED                    = "REJECTED"
     CANCELLED                   = "CANCELLED"
     COMPLETED                   = "COMPLETED"
+    CONFIRMED                   = 'CONFIRMED'
 
     # Calendar workflow statuses
+    CHECKING_MISSING_INFO      = "CHECKING_MISSING_INFO"
     AWAITING_EVENT_DETAILS      = "AWAITING_EVENT_DETAILS"
     AWAITING_SLOT_SELECTION     = "AWAITING_SLOT_SELECTION"
     AWAITING_EVENT_CONFIRMATION = "AWAITING_EVENT_CONFIRMATION"
     EVENT_CREATED               = "EVENT_CREATED"
     EVENT_UPDATED               = "EVENT_UPDATED"
     EVENT_CANCELLED             = "EVENT_CANCELLED"
-    CONFLICT_FOUND              = "CONFLICT_FOUND"
+    CONFLICT_CHECK_NODE              = "CONFLICT_CHECK_NODE"
     NO_CONFLICT                 = "NO_CONFLICT"
     # HITL pause for calendar confirm
     WAITING_FOR_CONFIRMATION    = "WAITING_FOR_CONFIRMATION"
+   
 
 
 class EmailState(TypedDict, total=False):
@@ -96,6 +99,12 @@ class EmailState(TypedDict, total=False):
     user_confirmation: str
 
     calendar_provider: str
+    # Calendar
+    calendar_intent: str
+
+    event_start: str
+    event_end: str
+    attendees: list
 
 
 # ── API shapes ──────────────────────────────────────────────
@@ -124,6 +133,7 @@ class ChatResponse(BaseModel):
     event_summary:       Optional[str]  = None
     available_slots:     Optional[list] = None
     conflicting_events:  Optional[list] = None
+    sub_intent:          str=None
 
 
 class CalendarEventItem(BaseModel):

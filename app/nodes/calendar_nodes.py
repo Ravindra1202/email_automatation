@@ -5,6 +5,7 @@ from app.models.state import WorkflowStatus,EmailState
 from app.agents.calendar_agents import missing_info_chain, extract_event_details_chain,classify_calendar_intent_chain
 from langgraph.types import interrupt
 from langgraph.graph import END
+from app.tools.email_tools import validate_email
 
 
 def _today() -> str:
@@ -32,7 +33,6 @@ async def calendar_node(state:EmailState):
         }
     
     if intent in ("create_event", "fetch_events", "modify_event", "delete_event"):
-        print("calling intent", intent)
         return {
             "intent": parent_intent,
             "sub_intent": intent,
@@ -60,16 +60,159 @@ async def calendar_node(state:EmailState):
 # CREATE EVENT NODE
 # =========================================================
 
-async def create_event_node(state:EmailState):
-    print("create Event call")
+async def create_event_node(state: EmailState):
+
+    message = state["user_query"]
+    # ==========================================
+    # Extract event details from user query
+    # ==========================================
+
+    extracted = await extract_event_details_chain.ainvoke({
+        "message": message,
+        "today_date": _today(),
+    })
+
+    # ==========================================
+    # Safely read extracted fields
+    # ==========================================
+
+    event_title = extracted.event_title if extracted.event_title else None
+    event_date  = extracted.event_date if extracted.event_date else None
+    event_time  = extracted.event_time if extracted.event_time else None
+    duration    = extracted.duration if extracted.duration else None
+    participants = extracted.participants if extracted.participants else []
+    location    = extracted.location if extracted.location else None
+    notes       = extracted.notes if extracted.notes else None
+
+    # ==========================================
+    # Find missing required fields
+    # ==========================================
+
+    missing_fields = []
+
+    if not event_title:
+        missing_fields.append("event_title")
+
+    if not event_date:
+        missing_fields.append("event_date")
+
+    if not event_time:
+        missing_fields.append("event_time")
+
+    # ==========================================
+    # Build reply
+    # ==========================================
+
+    if missing_fields:
+
+        reply = await missing_info_chain.ainvoke({
+
+            "messages": message,
+
+            "missing_fields": missing_fields,
+
+            "event_title": event_title or "Not provided",
+
+            "event_date": event_date or "Not provided",
+
+            "event_time": event_time or "Not provided",
+
+        })
+
+        workflow_status = WorkflowStatus.STARTED
+
+    else:
+
+        reply = (
+            f"Got it. Scheduling '{event_title}' "
+            f"on {event_date} at {event_time}."
+        )
+
+        workflow_status = WorkflowStatus.COMPLETED
+
+    # ==========================================
+    # SAVE EVERYTHING INTO STATE
+    # ==========================================
+
     return {
-        "event_title": "Dummy Meeting",
-        "event_date": "2026-05-30",
-        "event_time": "11:00 AM",
-        "participants": ["test@gmail.com"],
+
+        "event_title": event_title,
+        "event_date": event_date,
+        "event_time": event_time,
+        "duration": duration,
+        "participants": participants,
+        "location": location,
+        "notes": notes,
+
+        "missing_info": len(missing_fields) > 0,
+        "missing_fields": missing_fields,
+
+        "workflow_status": workflow_status,
+
+        "reply": reply,
     }
 
 
+
+# =========================================================
+# CREATE EVENT NODE
+# =========================================================
+
+async def validate_missing_info_node(state: EmailState):
+
+    user_reply = state.get("user_query", "")
+
+    extracted = await extract_event_details_chain.ainvoke({
+        "message": user_reply,
+        "today_date": _today(),
+    })
+
+    updates = {}
+
+    # Fill only missing fields
+    if "event title" in state.get("missing_fields", []):
+        if extracted.event_title:
+            updates["event_title"] = extracted.event_title
+
+    if "date" in state.get("missing_fields", []):
+        if extracted.event_date:
+            updates["event_date"] = extracted.event_date
+
+    if "time" in state.get("missing_fields", []):
+        if extracted.event_time:
+            updates["event_time"] = extracted.event_time
+
+    # Recheck missing info
+    remaining_missing = []
+
+    if not updates.get("event_title") and not state.get("event_title"):
+        remaining_missing.append("event title")
+
+    if not updates.get("event_date") and not state.get("event_date"):
+        remaining_missing.append("date")
+
+    if not updates.get("event_time") and not state.get("event_time"):
+        remaining_missing.append("time")
+
+    # Still missing
+    if remaining_missing:
+
+        updates["missing_info"] = True
+        updates["missing_fields"] = remaining_missing
+        updates["workflow_status"] = WorkflowStatus.AWAITING_EVENT_DETAILS
+
+        updates["reply"] = (
+            f"Still missing: {', '.join(remaining_missing)}"
+        )
+
+        return updates
+
+    # All fields collected
+    updates["missing_info"] = False
+    updates["missing_fields"] = []
+    updates["workflow_status"] = WorkflowStatus.CHECKING_MISSING_INFO
+
+    return updates
 # =========================================================
 # FETCH EVENTS NODE
 # =========================================================
@@ -119,27 +262,80 @@ async def delete_event_node(state:EmailState):
 # CHECK MISSING INFO
 # =========================================================
 
-async def check_missing_info_node(state:EmailState):
+
+# =========================================================
+# CHECK MISSING INFO
+# =========================================================
+
+async def check_missing_info_node(state: EmailState):
+
+
+    # ==========================================
+    # Required fields for creating event
+    # ==========================================
+
+    required_fields = [
+        "event_title",
+        "event_date",
+        "event_time",
+    ]
+
+    # ==========================================
+    # Find missing fields dynamically
+    # ==========================================
 
     missing_fields = []
 
-    if not state.get("event_title"):
-        missing_fields.append("event_title")
+    for field in required_fields:
 
-    if not state.get("event_date"):
-        missing_fields.append("event_date")
+        value = state.get(field)
 
-    if not state.get("event_time"):
-        missing_fields.append("event_time")
+        # None, "", [] all treated as missing
+        if not value:
+            missing_fields.append(field)
+
+
+    # ==========================================
+    # If fields are missing
+    # ==========================================
 
     if missing_fields:
+
+        readable_fields = [
+            field.replace("event_", "")
+            for field in missing_fields
+        ]
+
         return {
+
             "missing_info": True,
+
             "missing_fields": missing_fields,
+
+            "workflow_status":
+                WorkflowStatus.AWAITING_EVENT_DETAILS,
+
+            "reply": (
+                "Please provide the following details: "
+                + ", ".join(readable_fields)
+            ),
         }
 
+    # ==========================================
+    # All details exist
+    # ==========================================
+
     return {
-        "missing_info": False
+
+        "missing_info": False,
+
+        "missing_fields": [],
+
+        "workflow_status":
+            WorkflowStatus.CONFLICT_CHECK_NODE,
+
+        "reply":
+            "All required meeting details are available.",
     }
 
 
@@ -157,66 +353,270 @@ async def validate_missing_info_node(state:EmailState):
 # =========================================================
 # CONFLICT CHECK
 # =========================================================
-
-async def conflict_check_node(state:EmailState):
-
-    # Dummy conflict logic
+async def conflict_check_node(state: EmailState):
 
     event_time = state.get("event_time")
+    event_date = state.get("event_date")
+
+    # ==========================================
+    # Dummy conflict logic
+    # ==========================================
 
     if event_time == "11:00 AM":
 
+        # ==========================================
+        # Fetch available slots internally
+        # ==========================================
+
+        available_slots = await get_available_slots(
+            event_date=event_date,
+            duration=state.get("duration"),
+        )
+
         return {
+
             "has_conflict": True,
-            "conflict_reason": "Already booked at 11:00 AM"
+
+            "conflict_reason": (
+                f"You already have a meeting on "
+                f"{event_date} at {event_time}"
+            ),
+
+            "available_slots": available_slots,
+
+            "workflow_status":
+                WorkflowStatus.AWAITING_SLOT_SELECTION,
+
+            "reply": (
+                f"A meeting is already scheduled on "
+                f"{event_date} at {event_time}."
+            ),
         }
 
     return {
-        "has_conflict": False
+
+        "has_conflict": False,
+        "available_slots": [],
+        "workflow_status":
+            WorkflowStatus.AWAITING_RECIPIENT,
+
+        "reply":(
+            f"Great! The selected meeting time " f"{event_date} at {event_time} is available.")
     }
 
-
 # =========================================================
-# SUGGEST ALTERNATIVE
+# SUGGEST ALTERNATIVE NODE
 # =========================================================
+async def suggest_alternative_node(state: EmailState):
 
-async def suggest_alternative_node(state:EmailState):
+ 
+    # ==========================================
+    # Example available slots
+    # ==========================================
+
+    available_slots = [
+        {
+            "date": "2026-06-30",
+            "time": "02:00 PM",
+        },
+        {
+            "date": "2026-06-30",
+            "time": "04:00 PM",
+        },
+        {
+            "date": "2026-07-01",
+            "time": "05:00 AM",
+        },
+    ]
+
+    # ==========================================
+    # Create natural readable slots
+    # ==========================================
+
+    slot_text = "\n".join([
+        f"- {slot['date']} at {slot['time']}"
+        for slot in available_slots
+    ])
+
+    # ==========================================
+    # HITL interrupt
+    # ==========================================
+
+    user_reply = interrupt({
+        "type": "slot_selection",
+
+        "message": (
+            f"A meeting is already scheduled on "
+            f"{state.get('event_date')} at "
+            f"{state.get('event_time')}.\n\n"
+
+            f"Here are some available slots:\n"
+            f"{slot_text}\n\n"
+
+            f"You can:\n"
+            f"- choose one of these times\n"
+            f"- suggest another date/time\n"
+            f"- type cancel"
+        ),
+
+        "available_slots": available_slots,
+
+        "hint":
+            "Example: 'Tomorrow at 4 PM' or 'Cancel'",
+    })
+
+    user_reply = str(user_reply).strip()
+
+    # ==========================================
+    # CANCEL WORKFLOW
+    # ==========================================
+
+    if user_reply.lower() == "cancel":
+
+        return {
+
+            "workflow_status":
+                WorkflowStatus.CANCELLED,
+
+            "reply":
+                "Meeting scheduling cancelled.",
+
+            "available_slots": [],
+        }
+
+    # ==========================================
+    # Extract natural language date/time
+    # ==========================================
+
+    extracted = await extract_event_details_chain.ainvoke({
+        "message": user_reply,
+        "today_date": _today(),
+    })
+
+    # ==========================================
+    # Validate extracted values
+    # ==========================================
+
+    if not extracted.event_date or not extracted.event_time:
+
+        return {
+
+            "workflow_status":
+                WorkflowStatus.AWAITING_SLOT_SELECTION,
+
+            "reply": (
+                "I couldn't understand the new date/time.\n"
+                "Please try something like:\n"
+                "- Tomorrow at 4 PM\n"
+                "- 2026-06-05 3PM\n"
+                "- Next Monday 11 AM"
+            ),
+
+            "available_slots": available_slots,
+        }
+
+    # ==========================================
+    # Update meeting details
+    # ==========================================
 
     return {
-        "suggested_date": "2026-05-30",
-        "suggested_time": "02:00 PM",
-        "reply": "Suggested alternative time slot"
+
+        "event_date": extracted.event_date,
+
+        "event_time": extracted.event_time,
+
+        "workflow_status":
+            WorkflowStatus.CONFLICT_CHECK_NODE,
+
+        "reply": (
+            f"Okay, checking availability for "
+            f"{extracted.event_date} at "
+            f"{extracted.event_time}..."
+        ),
     }
 
 
-# =========================================================
-# REWRITE EVENT
-# =========================================================
+async def get_available_slots(
+    event_date: str,
+    duration: str | None = None,
+):
+    """
+    Later:
+    - Google Calendar freebusy API
+    - Outlook calendar
+    - Exchange
+    """
 
-async def rewrite_event_node(state:EmailState):
-
-    return {
-        "event_summary": (
-            f"Meeting scheduled on "
-            f"{state.get('suggested_date')} at "
-            f"{state.get('suggested_time')}"
-        )
-    }
-
+    return [
+        {
+            "date": "2026-06-30",
+            "time": "02:00 PM",
+        },
+        {
+            "date": "2026-06-30",
+            "time": "04:00 PM",
+        },
+        {
+            "date": "2026-07-01",
+            "time": "05:00 PM",
+        },
+    ]
 
 # =========================================================
 # CONFIRM EVENT (HITL)
 # =========================================================
+async def confirm_event_node(state: EmailState):
 
-async def confirm_event_node(state:EmailState):
+    user_reply = interrupt({
+        "type": "confirmation",
+
+        "message": (
+            f"Please confirm the meeting.\n\n"
+            f"Title: {state.get('event_title')}\n"
+            f"Date: {state.get('event_date')}\n"
+            f"Time: {state.get('event_time')}\n"
+            f"Attendees: {', '.join(state.get('participants', []))}\n\n"
+            f"Type:\n"
+            f"- confirm_send\n"
+            f"- cancel"
+        ),
+
+        "hint": "confirm_send or cancel",
+    })
+
+    user_reply = str(user_reply).strip().lower()
+
+    # ==========================================
+    # Confirm
+    # ==========================================
+
+    if user_reply == "confirm_send":
+
+        return {
+
+            "user_confirmation": "yes",
+
+            "workflow_status":
+                WorkflowStatus.CONFIRMED,
+
+            "reply":
+                "Meeting confirmed. Sending calendar invite...",
+        }
+
+    # ==========================================
+    # Cancel
+    # ==========================================
 
     return {
-        "workflow_status": WorkflowStatus.WAITING_FOR_CONFIRMATION,
-        "reply": (
-            "Do you want to confirm this meeting?"
-        )
-    }
 
+        "user_confirmation": "no",
+
+        "workflow_status":
+            WorkflowStatus.CANCELLED,
+
+        "reply":
+            "Meeting scheduling cancelled.",
+    }
 
 # =========================================================
 # SEND EVENT
@@ -258,8 +658,6 @@ async def ask_missing_info_node(state:EmailState):
         "hint":    "Please provide the missing details",
     })
 
-    print(f"[ask_missing_info_node] user replied → '{user_reply}'")
-
     # 3. Re-extract structured data from the user's free-text reply
     extracted = await extract_event_details_chain.ainvoke({
         "user_query": user_reply,
@@ -286,65 +684,119 @@ async def ask_missing_info_node(state:EmailState):
 # Loops back to itself until at least one valid email exists.
 # =========================================================
 
-async def ask_attendee_node(state:EmailState):
-    current_participants = state.get("participants") or []
+async def ask_attendee_node(state: EmailState):
 
-    # Build a context-aware prompt
-    if current_participants:
-        prompt_msg = (
-            f"I have {', '.join(current_participants)} added so far.\n"
-            "Please add more attendee emails, or type 'done' to continue."
-        )
-    else:
-        prompt_msg = (
-            f"Who should be invited to **{state.get('event_title', 'this meeting')}**?\n"
-            "Please enter one or more email addresses (comma-separated), or type 'none' to skip."
-        )
+    # ==========================================
+    # HITL pause
+    # ==========================================
 
-    # ⏸ PAUSE — wait for user to provide attendee emails
-    user_reply: str = interrupt({
-        "type":    "attendee_collection",
-        "message": prompt_msg,
-        "hint":    "Enter email addresses or 'done' / 'none'",
+    user_input: str = interrupt({
+        "type": "recipient",
+
+        "message": (
+            "Please enter attendee email addresses.\n"
+            "You can enter multiple emails separated by commas."
+        ),
+
+        "hint":
+            "Example: john@gmail.com, priya@company.com",
     })
 
-    print(f"[ask_attendee_node] user replied → '{user_reply}'")
+    # ==========================================
+    # Normalize input
+    # ==========================================
 
-    normalized = user_reply.strip().lower()
+    user_input = str(user_input).strip()
 
-    # User skips attendees
-    if normalized in ("none", "skip", "no one", ""):
+    # ==========================================
+    # Cancel workflow
+    # ==========================================
+
+    if user_input.lower() == "cancel":
+
         return {
-            "participants":        [],
-            "attendees_confirmed": True,
+            "workflow_status": WorkflowStatus.CANCELLED,
+            "reply": "Meeting scheduling cancelled.",
         }
 
-    # User is done adding attendees
-    if normalized in ("done", "ok", "yes", "finish"):
+    # ==========================================
+    # Extract emails
+    # ==========================================
+
+    email_list = [
+        email.strip()
+        for email in user_input.split(",")
+        if email.strip()
+    ]
+
+    # ==========================================
+    # Validate emails
+    # ==========================================
+
+    valid_emails = []
+    invalid_emails = []
+
+    for email in email_list:
+
+        is_valid = validate_email.invoke({
+            "address": email
+        })
+
+        if is_valid:
+            valid_emails.append(email)
+        else:
+            invalid_emails.append(email)
+
+    # ==========================================
+    # Invalid emails found
+    # ==========================================
+
+    if invalid_emails:
+
         return {
-            "participants":        current_participants,
-            "attendees_confirmed": True,
+
+            "workflow_status":
+                WorkflowStatus.AWAITING_RECIPIENT,
+
+            "reply": (
+                "These email addresses are invalid:\n"
+                f"{', '.join(invalid_emails)}\n\n"
+                "Please enter valid email addresses."
+            ),
         }
 
-    # Parse emails from the reply (simple split — upgrade with regex if needed)
-    import re
-    found_emails = re.findall(r"[\w.\-+]+@[\w.\-]+\.[a-zA-Z]{2,}", user_reply)
+    # ==========================================
+    # No valid emails
+    # ==========================================
 
-    if found_emails:
-        all_participants = list(set(current_participants + found_emails))
+    if not valid_emails:
+
         return {
-            "participants":        all_participants,
-            "attendees_confirmed": True,   # at least one email collected → proceed
+
+            "workflow_status":
+                WorkflowStatus.AWAITING_RECIPIENT,
+
+            "reply":
+                "Please provide at least one valid email address.",
         }
 
-    # No valid email found — loop back and ask again
+    # ==========================================
+    # Success
+    # ==========================================
+
     return {
-        "participants":        current_participants,
-        "attendees_confirmed": False,
-        "reply": "I couldn't find a valid email address. Please try again.",
+
+        "participants": valid_emails,
+        "attendees_confirmed": True,
+        "workflow_status":
+            WorkflowStatus.AWAITING_CONFIRMATION,
+
+        "reply": (
+            "Attendees added successfully:\n"
+            f"{', '.join(valid_emails)}\n\n"
+            "Ready to confirm the meeting."
+        ),
     }
-
-
 
 # =========================================================
 # CONDITIONAL EDGE FUNCTIONS
@@ -353,7 +805,6 @@ async def ask_attendee_node(state:EmailState):
 def after_calendar_action(state:EmailState) -> str:
     """Route calendar_node → correct action node."""
     action = state["calendar_action"]
-    print("after_calendar_action action---->>" , action)
 
     if action == "create_event":  return "create_event_node"
     if action == "fetch_events":  return "fetch_events_node"
@@ -362,15 +813,11 @@ def after_calendar_action(state:EmailState) -> str:
     return END
 
 
-def after_missing_info(state:EmailState) -> str:
-    """
-    check_missing_info_node → ask_missing_info_node  (fields still empty)
-                            → conflict_check_node    (all fields present)
-    """
+def after_missing_info(state: EmailState) -> str:
     if state.get("missing_info"):
         return "ask_missing_info_node"
+    
     return "conflict_check_node"
-
 
 def after_conflict_check(state:EmailState) -> str:
     """
@@ -381,14 +828,11 @@ def after_conflict_check(state:EmailState) -> str:
         return "suggest_alternative_node"
     return "ask_attendee_node"
 
+def after_attendee_collection(state: EmailState) -> str:
 
-def after_attendee_collection(state:EmailState) -> str:
-    """
-    ask_attendee_node → rewrite_event_node   (at least one email confirmed)
-                      → ask_attendee_node    (loop — no valid email yet)
-    """
     if state.get("attendees_confirmed"):
-        return "rewrite_event_node"
+        return "confirm_event_node"
+
     return "ask_attendee_node"
 
 

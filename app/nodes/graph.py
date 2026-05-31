@@ -35,7 +35,6 @@ from app.nodes.calendar_nodes import (
     conflict_check_node,
     suggest_alternative_node,
     ask_attendee_node,              # NEW — collects participant emails
-    rewrite_event_node,
     confirm_event_node,
     send_event_node,
     after_calendar_action,
@@ -68,12 +67,12 @@ def build_graph():
     graph.add_node("fetch_events_node",         fetch_events_node)
     graph.add_node("modify_event_node",         modify_event_node)
     graph.add_node("delete_event_node",         delete_event_node)
+    
     graph.add_node("check_missing_info_node",   check_missing_info_node)
     graph.add_node("ask_missing_info_node",     ask_missing_info_node)
     graph.add_node("conflict_check_node",       conflict_check_node)
     graph.add_node("suggest_alternative_node",  suggest_alternative_node)
     graph.add_node("ask_attendee_node",         ask_attendee_node)
-    graph.add_node("rewrite_event_node",        rewrite_event_node)
     graph.add_node("confirm_event_node",        confirm_event_node)
     graph.add_node("send_event_node",           send_event_node)
 
@@ -102,7 +101,6 @@ def build_graph():
             "fetch_events_node": "fetch_events_node",
             "modify_event_node": "modify_event_node",
             "delete_event_node": "delete_event_node",
-            # "cancel_node":       "cancel_node",
         },
     )
 
@@ -145,13 +143,12 @@ def build_graph():
         "ask_attendee_node",
         after_attendee_collection,
         {
-            "rewrite_event_node": "rewrite_event_node",
+            "confirm_event_node": "confirm_event_node",
             "ask_attendee_node":  "ask_attendee_node",
         },
     )
 
     # 9. Build event summary → HITL confirmation
-    graph.add_edge("rewrite_event_node", "confirm_event_node")
 
     # 10. HITL confirmation → send (yes) OR end (no)
     graph.add_conditional_edges(

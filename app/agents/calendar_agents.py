@@ -137,7 +137,6 @@ Already collected:
   Title        : {event_title}
   Date         : {event_date}
   Time         : {event_time}
-  Participants : {participants}
 
 Ask the user for ALL missing fields in a single, natural conversational message.
 - Be concise and friendly — one short paragraph or a brief list.
@@ -146,7 +145,7 @@ Ask the user for ALL missing fields in a single, natural conversational message.
 - If only one field is missing, ask for it in one sentence.
 - Output only the message to send the user. No preamble, no explanation.
 """),
-    ("human", "What information do you still need?"),
+    ("human", "{messages}"),
 ])
 
 missing_info_chain = missing_info_prompt | use_llm() | StrOutputParser()
@@ -219,6 +218,8 @@ Rules:
 confirm_event_chain = confirm_event_prompt | use_llm() | StrOutputParser()
 
 
+
+
 # ══════════════════════════════════════════════════════════
 #  CHAIN 6 — Final Reply Generator
 #  Converts raw node output into a natural user-facing reply.
@@ -248,3 +249,76 @@ Rules:
 ])
 
 final_reply_chain = final_reply_prompt | use_llm() | StrOutputParser()
+
+
+
+extract_missing_details_prompt = ChatPromptTemplate.from_messages([
+    ("system", """
+You are a calendar event extractor.
+
+Today's date is {today_date}. Use this to resolve relative dates like
+"tomorrow", "next Monday", or "this Friday".
+
+Extract and return ONLY a JSON object with these fields:
+  event_title  — string: name or topic of the meeting
+                  (infer if not explicit, e.g. "Meeting with John")
+  event_date   — string: date in YYYY-MM-DD format  (null if not mentioned)
+  event_time   — string: time in 12-hour format like "2:00 PM" (null if not mentioned)
+  duration     — string: length like "30 minutes" or "1 hour" (null if not mentioned)
+  participants — list of strings: email addresses or names mentioned ([] if none)
+  location     — string: place or meeting link if mentioned (null if not mentioned)
+  notes        — string: any extra context the user provided (null if none)
+
+Rules:
+- Output valid JSON only. No markdown fences, no explanation.
+- If a field cannot be determined, use null (or [] for participants).
+- Never invent details not present in the message.
+- For ambiguous times like "evening", use null.
+
+Example input:
+  "Schedule a 1-hour sync with priya@work.com on Friday at 3pm about Q3 roadmap"
+Example output:
+{{
+  "event_title": "Q3 Roadmap Sync",
+  "event_date": "2026-05-29",
+  "event_time": "3:00 PM",
+  "duration": "1 hour",
+  "participants": ["priya@work.com"],
+  "location": null,
+  "notes": "Q3 roadmap discussion"
+}}
+
+User message: {message}
+"""),
+    ("human", "{message}"),
+])
+
+extract_missing_event_details_chain = (
+    extract_missing_details_prompt
+    | use_llm().with_structured_output(ExtractEventDetail)
+)
+
+calendar_classify_prompt = ChatPromptTemplate.from_messages([
+    (
+        "system",
+        """
+You are a calendar assistant.
+
+Identify user intent.
+
+Return ONLY one:
+
+- check_calendar
+- fetch_events
+- create_event
+- schedule_meeting
+- cancel
+"""
+    ),
+    (
+        "human",
+        "{message}"
+    )
+])
+
+calendar_classify_chain = calendar_classify_prompt | use_llm()
